@@ -105,9 +105,11 @@ produced it; keep it short — tool, arguments, the facts used.
 6. Ask the user for: client display name, the in-scope repositories, the modernization target if
    known (e.g. ".NET 8", "PHP 8.5"), and any constraints (budget window, what must be preserved).
    Check `list_client_briefs` and `list_decisions` first — the answer may already be there.
-7. Python: `python --version` (`python3` on a Mac) shows 3.10 or newer; no add-ons are needed. If it is
-   missing, ask the user to install it. Without it you can still write the technical reports, but not
-   the Word files or the viewer.
+7. Python: Check that Python 3.10 or newer is available with `python --version` (`python3 --version`
+   on a Mac). No additional Python packages are required. If Python is missing, install it when the
+   environment permits, then verify the version before running the scripts. If installation requires
+   additional permissions, request them from the user. Without Python, you can still write the
+   technical reports, but not the Word files or the viewer.
 
 ## Step 2 — Fact reports (independent; run in parallel if you can spawn subagents)
 
