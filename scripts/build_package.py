@@ -28,6 +28,7 @@ TOOLS = (
     "scripts/word_writer.py",
     "scripts/render_docx_pages.py",
     "scripts/build_viewer_data.py",
+    "scripts/check_assessment.py",
     "scripts/build_viewer.py",
     "scripts/usage_note.py",
     "assets/viewer-template.html",

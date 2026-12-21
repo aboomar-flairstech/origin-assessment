@@ -1,7 +1,7 @@
 """Build the assessment report viewer: one self-contained HTML page.
 
 Usage:
-    python -I build_viewer.py <assessment-folder> [--out <file.html>] [--offline]
+    python -I build_viewer.py <assessment-folder> [--out <file.html>] [--offline] [--draft]
 
 Reads <assessment-folder>/viewer-data.json (see SKILL.md, Part 7), embeds the Markdown of
 each report listed there (its "file", relative to the folder), and writes the page next to the
@@ -9,6 +9,8 @@ data as viewer/<Client>-assessment.html unless --out is given.
 
 --offline also embeds the diagram library (Mermaid, pinned version and checksum) so diagrams draw
 with no internet connection. It is downloaded once into assets/vendor/ and reused.
+
+The build stops when check_assessment.py finds a gap. --draft builds anyway and marks the page as incomplete.
 """
 
 import argparse
@@ -21,6 +23,11 @@ import urllib.request
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
+# "python -I" leaves the script's own folder off the import path.
+sys.path.insert(0, str(SKILL_DIR / "scripts"))
+
+from check_assessment import find_gaps  # noqa: E402
+
 TEMPLATE = SKILL_DIR / "assets" / "viewer-template.html"
 PLACEHOLDER = "/*__ASSESSMENT_DATA__*/null"
 MERMAID_PLACEHOLDER = "/*__MERMAID_B64__*/null"
@@ -188,10 +195,18 @@ def main() -> None:
     parser.add_argument("folder")
     parser.add_argument("--out")
     parser.add_argument("--offline", action="store_true", help="embed the diagram library")
+    parser.add_argument("--draft", action="store_true", help="build even when the completeness check finds gaps")
     args = parser.parse_args()
 
     folder = Path(args.folder)
     data = load_data(folder)
+    gaps = find_gaps(folder, data)
+    for gap in gaps:
+        print(f"gap: {gap}")
+    if gaps and not args.draft:
+        sys.exit(f"{len(gaps)} gaps: not built. Fix them, or use --draft for a page marked as incomplete.")
+    if gaps:
+        data["status"] = f"Incomplete draft, {len(gaps)} gaps"
     warnings: list = []
     attach_reports(data, folder, warnings)
     check_risks(data, warnings)

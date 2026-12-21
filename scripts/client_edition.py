@@ -72,7 +72,7 @@ EDITS = {
     ("without naming the\nperson. Private risks never appear, not even as a count or a note.", "without naming the\nperson."),
     ("If there is no completed scan, stop and ask the user to run `/scan` — this report should not be",
      "If there is no completed scan, stop and tell the user — this report should not be"),
-    ("the 16 checks run before review", "the 15 checks run before review"),
+    ("the 17 checks run before review", "the 16 checks run before review"),
     ("   Every risk from `list_risks scope=suggested` is in report 10: the client's in \"Risks waiting for\n"
      "   review\", the others in the internal section.\n",
      "   Every risk the client raised from `list_risks scope=suggested` is in report 10, \"Risks waiting for\n"
@@ -84,6 +84,7 @@ EDITS = {
      "13. **Privacy**: no password, key or other secret appears anywhere.\n"),
     ("15. **Exceptions**: every rule", "14. **Exceptions**: every rule"),
     ("16. **One label per claim**: in reports", "15. **One label per claim**: in reports"),
+    ("17. **Completeness gate**:", "16. **Completeness gate**:"),
     ("End `REVIEW.md` with what the delivery lead must confirm before sharing: report 6 estimates,\n"
      "report 9 scores and recommendation, any finding you could not verify, and each private risk (share it\n"
      "in Origin first, or keep it private). Remove the internal section from report 10 before the technical\n"
