@@ -42,7 +42,7 @@ For an assessment, read Part 1 first; the steps point to the other parts when th
 - **Part 4 — Report guides**: one per report, 01–11 (purpose, technical sections and how to build
   each, not assessed, client version focus)
 - **Part 5 — Client version style**: structure, writing, building the `.docx`
-- **Part 6 — Consistency checks**: the 16 checks run before review
+- **Part 6 — Consistency checks**: the 17 checks run before review
 - **Part 7 — Report viewer**: building the one-page viewer, `viewer-data.json`
 
 Scripts (run them, no need to read them): `scripts/build_client_docx.py` (with `scripts/word_writer.py`),
@@ -77,6 +77,7 @@ which git ignores — client findings must never be committed to the product rep
 ```
 technical/01-business-logic-reference.md … 11-critical-bugs-and-security.md
 user/01-Business_Logic_Reference_<Client>.docx … 11-Critical_Bugs_and_Security_<Client>.docx
+evidence/wiki-business/          ← the full Business wiki export (Step 2); the viewer's Business Wiki is built from it
 evidence/<NN>-tool-log.md        ← every tool call made for that report and what it returned (summary)
 REVIEW.md                        ← the consistency-check results and open questions for the reviewer
 viewer-data.json                 ← the numbers the viewer shows, taken from the reports
@@ -111,7 +112,24 @@ produced it; keep it short — tool, arguments, the facts used.
    additional permissions, request them from the user. Without Python, you can still write the
    technical reports, but not the Word files or the viewer.
 
-## Step 2 — Fact reports (independent; run in parallel if you can spawn subagents)
+## Step 2 — Save the Business wiki, then write the fact reports
+
+**First save the whole Business wiki. This is required, not optional.** The viewer's Business Wiki shows
+these pages in full; without them it has only one-line summaries. Under `evidence/wiki-business/`, save each
+answer as returned:
+
+1. `get_wiki_tree(projectId, track="BUSINESS")` → `wiki-root.json`.
+2. `get_wiki_page` for the overview and the glossary → `overview.json`, `glossary.json`.
+3. `get_wiki_page(pageId=…)` for **every** node in the tree, sub-pages included → `pages/<pageId>.json`.
+4. If the tree says `"truncated": true`, it stopped before `totalCount` and has no next page. Find the other
+   pages through the links inside the saved pages and with `search_wiki`, and save them the same way. If some
+   cannot be found, write `source.json` with `{"missingPagesReason": "<what you tried>"}`.
+5. Only when the project has no Business wiki at all, write `source.json` with `{"unavailable": "<reason>"}`
+   and tell the user, because the Business Wiki tab will then be thin.
+
+Read these pages before writing report 1, and use them as its main source.
+
+Then write the fact reports. They are independent; run them in parallel if you can spawn subagents.
 
 | # | Report | Guide |
 |---|---|---|
@@ -129,8 +147,8 @@ Read Part 3 (Origin tool reference) once before the first report: it has each to
 what its results mean (several return *leads*, not verdicts) and how to page through them.
 
 When delegating a report to a subagent, give it: the project id, the client name, the path of
-this SKILL.md with the parts to read (Part 2, Part 3 and its report in Part 4), and the output
-paths.
+this SKILL.md with the parts to read (Part 2, Part 3, and "Depth" plus its report in Part 4), and the
+output paths. Tell it that a short summary of the report is not acceptable.
 
 One dependency: report 5 takes its container image split from report 8 §2, so finish that section
 first.
@@ -159,6 +177,16 @@ technical one — it changes the language and depth, never the facts.
 
 Run every check in Part 6 (Consistency checks) across all 22 documents and write the result
 to `REVIEW.md`. Fix what you can before building the viewer, so the page shows corrected numbers.
+
+Then run the completeness gate:
+
+`python -I <skill-dir>/scripts/build_viewer_data.py <assessment-folder>`
+`python -I <skill-dir>/scripts/check_assessment.py <assessment-folder>`
+
+It lists missing sections, thin reports, placeholder cells, missing wiki pages, and waves that cannot be
+charted. **Go back to the Origin tools and close every gap**, then run both again until it prints
+`complete`. Never close a gap by padding text, repeating rows or inventing numbers. If the evidence does not
+exist, say so in the report and to the user; do not report the assessment as finished.
 
 ## Step 6 — Report viewer
 
@@ -395,6 +423,40 @@ Write these as "Not assessed in this phase" with what would be needed:
 
 Fact reports: 01, 02, 03, 04, 05, 07, 08, 10, 11. Synthesis reports (written last): 06, 09.
 
+## Depth (applies to every report)
+
+The reader must be able to act on a report without opening Origin. A list of links, or a table with a
+one-line pointer, is not a report.
+
+- **Write every section in the guide's table, with its number and title as given**
+  (`## 5. Key end-to-end flows`). `build_viewer_data.py` finds the content by these titles: a renamed or
+  merged section disappears from the viewer. A section with no evidence still gets its heading and says why.
+- **Explain, then tabulate.** Each main section says in prose what was found and what it means for the
+  client, followed by the table or diagram that shows it.
+- **Cover the whole scope.** One row or subsection for each capability, repository, main folder, key
+  dependency, entity group, service, barrier and risk the tools returned, not two or three examples. If a
+  list is too long, group it, give the total for each group, and name the items that matter.
+- **Every cell says something specific to its row.** Never "See scan issue", "See report 11" or the same
+  "Correct and regression-test" on every row. Restate the impact and the fix for that issue in your own words.
+- **Evidence is a citation beside the explanation, never a replacement for it.**
+
+`check_assessment.py` enforces a floor. These minimums are for three or more applications and scale down for
+fewer. They are the least that is acceptable, not a target:
+
+| Report | Words | Table rows | Diagrams |
+|---|---:|---:|---:|
+| 01 Business Logic | 1,600 | 45 | 3 |
+| 02 Repository Inventory | 900 | 40 | 1 |
+| 03 Call-Graph | 600 | 18 | 3 |
+| 04 Dependency Graph | 600 | 35 | 1 |
+| 05 Compatibility | 700 | 24 | – |
+| 06 Barriers | 950 | 40 | – |
+| 07 Data Model | 600 | 26 | 1 |
+| 08 Deployment | 600 | 16 | 1 |
+| 09 Options | 1,500 | 48 | 1 |
+| 10 Risk Register | 1,000 | 20 | – |
+| 11 Critical Issues | 1,000 | 20 | – |
+
 ## Report 01 — Business Logic Reference Document
 
 **Purpose.** Describe what the system *does for the business* — its capabilities, rules and
@@ -567,7 +629,7 @@ do not discover new barriers here without adding them to the source report too.
 |---|---|
 | 1. How to read (severity and complexity keys) | `blocks` = target won't run until fixed; `complicates` = path exists, adds scope/regression risk; `cosmetic` = deferrable. Complexity Tiers: `S` (~1–5 days), `M` (~1–3 weeks), `L` (~1–2 months), `XL` (~3+ months) — capacity-independent |
 | 2. Headline: scope tier per app + barrier summary | Summary of section 3 (no developer headcounts) |
-| 3. Barrier table per app: `ID | Barrier | Severity | Complexity | Confidence | Evidence` | `ID` is `B-NN`; `Complexity` states `Tier S/M/L/XL (~window)` and `Evidence` states exact file/call-site counts from `find_usages` / `inspect_symbol` |
+| 3. Barrier table per app: `ID | Barrier | Severity | Complexity | Confidence | Evidence` | `ID` is `B-NN`; `Complexity` states `Tier S/M/L/XL (~window)` and `Evidence` states exact file/call-site counts from `find_usages` / `inspect_symbol`, **followed by the ID of every finding this barrier resolves**, from reports 10 and 11: `286 .ascx and 49 .aspx files (R-18, L-04)`. The risk burn-down chart is calculated from these IDs |
 | 4. Test safety net | wiki `deployment-testing`, `get_contract_edges kind=CI_JOB`, `get_guardrails_summary`: if there are few or no tests, note manual regression risk and widen the preliminary window |
 | 5. Security & correctness sidebar | Confirmed items from reports 10 and 11 that should be fixed in the same wave, with Complexity Tier |
 | 6. Scope derivation | For each barrier: the code count (files, call sites, pages) that drives its Complexity Tier, so the client can challenge any line |
@@ -659,15 +721,51 @@ one — so it must stand on its own and every claim in it must trace back to ano
 
 ### Technical sections
 
+| Section | How to build it |
+|---|---|
 | 1. Executive summary | The recommendation in one table: `Priority | Option | One line | Complexity | Preliminary timeline | Verdict` (capacity-independent; never state developer headcounts) |
 | 2. The options | 2–3 options, each: what it does, per-app treatment table, what it preserves. Typical shapes: fix-and-upgrade-in-place; re-platform a component; replace a component |
-| 3. The matrix | Score each option on: **scope feasibility** · **risk to business functionality** (weighted ×2) · **time to stability** · **reversibility** · **5-year cost**, 1–5, with a one-line reason per cell and a weighted composite |
+| 3. The matrix | Score each option on: **scope feasibility** · **risk to business functionality** (weighted ×2) · **time to stability** · **reversibility** · **5-year cost**, 1–5, with a one-line reason per cell and a weighted composite. Use the exact layout below |
 | 4. Scope derivation | Per option, the build-up from report 6 barriers — every option gets a Complexity Tier and preliminary timeline window |
 | 5. 5-year cost view | Build (one-time) vs carry (maintenance, hosting, security exposure), qualitative if no cost data |
-| 6. Recommendation and sequencing | Execution waves (`| Priority | Option / wave | Preliminary timeline | Gate |`) and decision points (Mermaid flow) |
+| 6. Recommendation and sequencing | Execution waves, in the exact layout below, and decision points (Mermaid flow) |
 | 7. Quick Wins & Operational Suggestions | Table `| ID | Title | Owner | Complexity | Why | Steps | Resolves |` — low-complexity stabilization, testing, CI/CD and documentation wins |
 | 8. Product & Business Suggestions | Table `| ID | Suggestion | Complexity | Value | Steps | Resolves |` — customer-facing or workflow improvements unlocked by the assessment |
 | 9. Assumptions and sensitivity | The 3–5 assumptions that would change the recommendation |
+
+**Section 3 layout.** One row per axis, one column per option. Start each cell with the bold score, then the
+reason, because the viewer shows that reason beside the score:
+
+```
+| Axis | Weight | A — <name> | B — <name> |
+|---|---:|---|---|
+| Scope feasibility | 1 | **2** — <reason> | **5** — <reason> |
+| Risk to business functionality | 2 | … | … |
+| Time to stability | 1 | … | … |
+| Reversibility | 1 | … | … |
+| 5-year cost | 1 | … | … |
+| Composite | weighted | **3.67** | **3.83** |
+```
+
+Below it, write "We recommend Option <letter>" once, with the reason.
+
+**Section 6 layout.** The viewer draws two charts from this table, the execution waves and the **risk
+burn-down**, and neither works without the `Barriers` column:
+
+```
+| Priority | Option / wave | Effort | Gate | Barriers |
+|---|---|---|---|---|
+| 1 | Wave 0 — check and protect | Tier L | <what must be true to move on> | B-14, B-16 |
+| 2 | Wave 1 — safety net | Tier L | … | B-15, B-06 |
+```
+
+- Name waves `Wave N — short name`, at most six words. Report numbers, IDs and explanations go in the other
+  columns, not in the name.
+- Put every report 06 barrier that the recommended option resolves in exactly one wave, and write each ID out.
+- The burn-down is the severity-weighted share of findings still open after each wave, through wave → barriers
+  → finding IDs in report 06's Evidence. If the curve hardly falls, check for findings that no barrier
+  names: add the barrier that resolves them, or explain in section 9 why they stay open. Never type
+  percentages by hand.
 
 Put an **"In plain words"** section before §1, for leadership and the client. It is also where
 the dashboard reads its headline from, so keep these anchors exactly:
@@ -885,6 +983,8 @@ report: a value copied from a report passes even when the report is wrong.
     exception search in `evidence/01-tool-log.md`, and both versions state what it found.
 16. **One label per claim**: in reports 4, 5 and 9, a package's version and the application that uses
     it are labelled separately, and an application marked `Confirmed` names its manifest.
+17. **Completeness gate**: `check_assessment.py` prints `complete`. Copy its last line into `REVIEW.md`; a
+    pass written by hand does not count.
 
 ## Sign-off list
 End `REVIEW.md` with what the delivery lead must confirm before sharing: report 6 estimates,
@@ -923,7 +1023,8 @@ four Summary hubs above the 11 detailed technical reports:
 4. **Action Plan & Options (`#recommendations` / `#options`)** — priority-ordered, concrete action cards
    (`P0` Immediate Patching, `P1` Quick Wins & Ops, `P2` Product & Business, `P3` Structural Modernization)
    linked to the findings they close, followed by a **5-Axis Tradeoff Radar Chart**, side-by-side Option
-   cards & Executive Matrix, **Phased Execution Waves**, and a **Cumulative Risk Burn-Down Curve**.
+   cards & Executive Matrix, then two charts side by side: **Phased Execution Waves** and the **Cumulative
+   Risk Burn-Down**. Both must be present.
 
 All sizing on the viewer is **capacity-independent** (`Tier S/M/L/XL` and preliminary timeline windows
 — never developer headcounts, man-days, or story points). Every field in `viewer-data.json` — including
@@ -948,6 +1049,8 @@ Each report page (`#report-01`..`#report-11`) adds: a header card (status, readi
    Fix any `warning:` it prints in the source report, not by hand-editing JSON.
 3. Run: `python -I <skill-dir>/scripts/build_viewer.py <assessment-folder> --offline`
    It validates `viewer-data.json`, embeds each report's Markdown, and writes `viewer/<Client>-assessment.html`.
+   It stops when the completeness gate finds a gap. `--draft` builds a page marked "Incomplete draft"; use it
+   only when the user asks to see unfinished work.
    `--offline` embeds the pinned Mermaid 11.4.1 library (SHA-256 verified, cached in `assets/vendor/`).
 4. Open the page and verify all 4 Summary tabs, the Detail Drawer, all 11 reports, and Mermaid diagrams
    in both light and dark modes with zero console errors.
@@ -972,15 +1075,15 @@ content changes, and none of it is typed by hand:
   (the wiki's "parts" under that feature) as a contents list and folding cards;
 - the glossary as a searchable list of terms.
 
-Until the data is there the tab is marked **Pending** and shows a "Ready when" checklist plus a
-greyed outline of the layout. Fill it once all of these are true:
+Check these before saving the export, and state any that does not hold in `REVIEW.md`. A gap is a reason to
+tell the user, not a reason to skip the export:
 
 1. The project's wiki on staging shows the Business / Technical switch (the Technical view stays
    with reports 1–4; the tab never reads it, and drops any section marked `technical`).
 2. Wiki coverage is 100% of signals explained, or the gap is stated in `source.json`'s coverage.
 3. The pages were generated from the commit this assessment read, or a newer one.
 
-Then fetch the Business track automatically via MCP (`get_wiki_tree(projectId, track="BUSINESS")` + `get_wiki_page` per node) into `evidence/wiki-business/` and rebuild (steps 2–3 above). Two layouts are supported automatically:
+The export itself is Step 2 of the playbook. Two layouts are supported automatically:
 
 | Layout | Files under `evidence/wiki-business/` |
 |---|---|
@@ -1148,8 +1251,10 @@ Keep the wiki sidebar within its column. Allow vertical scrolling when needed.
 Show a small number of source backed flows, timelines and decision views for
 process sections. Keep ordinary rules as readable text and use tables for
 comparisons. Preserve source sections and links. Extract execution waves from
-Report 09 tables or explicit wave headings. Show missing data clearly. Only plot
-risk projections when wave links support the calculation.
+Report 09 tables or explicit wave headings. Show the waves and the risk burn-down
+side by side. The burn-down is always calculated from wave links, never from sample
+or typed numbers. When the links are missing, fix reports 06 and 09.
+A visual never replaces the explanation: every wiki page shows its full section text.
 
 ### Approved Business Wiki presentation
 
@@ -1164,7 +1269,7 @@ headers and rows for comparisons, or formula pairs. Flow models contain source,
 title, direction, nodes and links as pairs of node indexes. Use only evidence
 from the project, and preserve source references. Select the most useful models
 for each domain. Use only this project's own business rules. Rebuild the HTML
-with build_viewer.py after enriching the data. Keep execution waves full width.
+with build_viewer.py after enriching the data.
 
 Read full Business Wiki pages when available. For every domain, review its
 processes, lifecycle, exceptions and decisions. Write source backed visualModels

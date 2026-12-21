@@ -213,6 +213,19 @@ def col_any(row, *prefixes):
     return ""
 
 
+def ids_in(text, *prefixes):
+    """Every ID with one of these prefixes, in order, with ranges written out ("I-01–I-03" is three IDs)."""
+    kind = "|".join(prefixes)
+    found = []
+    for m in re.finditer(rf"\b({kind})-(\d+)(?:\s*(?:[–—-]|to|through)\s*(?:\1)-(\d+))?\b", plain(text)):
+        prefix, first, last = m.group(1), m.group(2), m.group(3) or m.group(2)
+        stop = int(last) if int(first) <= int(last) <= int(first) + 500 else int(first)
+        found.extend(f"{prefix}-{n:0{len(first)}d}" for n in range(int(first), stop + 1))
+        if stop != int(last):
+            found.append(f"{prefix}-{last}")
+    return list(dict.fromkeys(found))
+
+
 def section_opt(markdown, title):
     parts = re.split(r"^## ", str(markdown or ""), flags=re.M)
     t_low = title.lower()
@@ -736,6 +749,10 @@ def grouped_entries(risks, issues):
     return [{**r, "status": "Lead", "location": "", "impact": "", "linkedIds": r.get("leads", [])} for r in risks if r["id"] in ids]
 
 
+# The ID kinds that count as findings (reports 10 and 11).
+FINDING_IDS = ("R", "L", "I", "S", "BL")
+
+
 def read_barriers(text):
     barriers = []
     for table in tables(text):
@@ -761,7 +778,7 @@ def read_barriers(text):
                 "weight": TIER_WEIGHTS[sizing["tier"]],  # the window mixes days and weeks, the tier does not
                 "confidence": first_word(col(row, "Confidence")) or "Confirmed",
                 "report": 6,
-                "items": re.findall(r"\b(?:R|L)-\d+\b", plain(col(row, "Evidence"))),
+                "items": ids_in(col_any(row, "Evidence", "Scope evidence"), *FINDING_IDS),
             }
             if "low" in sizing and "high" in sizing:
                 entry["low"] = sizing["low"]
@@ -782,7 +799,13 @@ def read_options(text):
         warn("report 09: options summary table not found")
     top = top_tbl["rows"] if top_tbl else []
     matrix = find_table_opt(text, "Axis") or {"header": [], "rows": []}
-    recommended = re.search(r"recommend Option ([A-Z])", str(text or ""), re.I)
+    recommended = re.search(r"recommend Option ([A-Z])\b", str(text or ""), re.I)
+    letter_named = recommended.group(1).upper() if recommended else ""
+    if not letter_named:
+        by_verdict = [re.match(r"([A-Z])\b", plain(col(r, "Option"))) for r in top
+                      if re.search(r"\brecommend", plain(col(r, "Verdict")), re.I)
+                      and not re.search(r"\bnot\b", plain(col(r, "Verdict")), re.I)]
+        letter_named = by_verdict[0].group(1) if len(by_verdict) == 1 and by_verdict[0] else ""
     axes = {"Effort": "effort", "Scope": "effort", "Risk": "risk", "Time": "time", "Reversibility": "reversibility", "5-year": "cost"}
     options = []
     for row in top:
@@ -795,13 +818,16 @@ def read_options(text):
         eff_raw = plain(col_any(row, "Effort with delivery overhead", "Complexity", "Tier"))
         sizing = parse_sizing(eff_raw or cal_raw, fallback_calendar=cal_raw)
         column = next((h for h in matrix["header"] if plain(h).startswith(letter + " ") or plain(h) == letter), None)
-        scores, composite = {}, None
+        scores, reasons, composite = {}, {}, None
         for mrow in matrix["rows"]:
             ax_label, cell_text = plain(col(mrow, "Axis")), mrow.get(column, "") if column else ""
             bold = re.findall(r"\*\*(\d+(?:\.\d+)?)\*\*", cell_text) or re.findall(r"\b(\d+(?:\.\d+)?)\b", cell_text)
             for prefix, key in axes.items():
                 if ax_label.startswith(prefix) and bold:
                     scores[key] = int(float(bold[0]))
+                    reason = plain(re.sub(r"^\W*\d+(?:\.\d+)?(?:\s*/\s*5)?\W*", "", cell_text))
+                    if reason:
+                        reasons[key] = cap(reason)
             if ax_label.startswith("Composite") and bold:
                 composite = float(bold[-1])
         words = plain_words.get(letter, {})
@@ -814,13 +840,14 @@ def read_options(text):
             "id": letter,
             "name": f"{letter} — {in_plain}",
             "summary": summary,
-            "recommended": bool(recommended and recommended.group(1).upper() == letter),
+            "recommended": letter_named == letter,
             "tier": sizing["tier"],
             "preliminaryWindow": prelim_window,
             "calendar": prelim_window,
             "debtRetired": plain(col(row, "Debt retired")) or "",
             "bestFit": plain(col(row, "Best fit")) or "",
             "scores": scores,
+            "scoreReasons": reasons,
             "composite": composite,
         }
         if "low" in sizing and "high" in sizing:
@@ -848,7 +875,16 @@ def read_waves(text):
         note = notes.get(priority, "") or plain(col_any(row, "Deliverables", "Focus", "Note", "Description", "Step"))
         entry = {"name": name, "window": sizing["roughTime"] if effort else "", "tier": sizing["tier"] if effort else "",
                  "gate": gate, "note": note,
-                 "barriers": re.findall(r"\bB-\d+\b", " ".join(str(v) for v in row.values()))}
+                 "barriers": ids_in(" ".join(str(v) for v in row.values()), "B"),
+                 "closes": ids_in(" ".join(str(v) for v in row.values()), *FINDING_IDS)}
+        numbered = re.match(r"((?:Wave|Phase|Stage)\s+\d+)\b", name, re.I)
+        entry["label"] = numbered.group(1) if numbered else f"Wave {len(waves)}"
+        same = next((w for w in waves if numbered and w["label"].lower() == entry["label"].lower()), None)
+        if same:  # another table about a wave already read: take only what is still missing
+            for key, value in entry.items():
+                if value and (not same.get(key) or key == "name" and same["name"] == same["label"]):
+                    same[key] = value
+            return
         if effort and "low" in sizing and "high" in sizing:
             entry.update(low=sizing["low"], high=sizing["high"])
         waves.append(entry)
@@ -1140,17 +1176,25 @@ def read_wiki_root(path):
     cov = root.get("coverage") or {}
     # Support both web-app wiki root JSON and `get_wiki_tree` MCP JSON.
     signals = cov.get("signals") or cov.get("signalCoverage") or {}
+    explained = signals.get("explained", signals.get("covered"))
+    signal_total = signals.get("total", signals.get("assigned"))
+    # The connector caps a long tree: {"items": [...], "truncated": true, "totalCount": 52}.
+    nodes = root.get("nodes") or root.get("tree") or []
+    total_nodes = len(nodes)
+    if isinstance(nodes, dict):
+        total_nodes = nodes.get("totalCount") or 0
+        nodes = nodes.get("items") or []
     entry = cov.get("entryPoints") or {}
     entry_cited = entry.get("cited") if entry else cov.get("coveredFiles")
     entry_total = entry.get("total") if entry else cov.get("totalFiles")
     coverage = (
         {
-            "explained": signals.get("explained"),
-            "total": signals.get("total"),
+            "explained": explained,
+            "total": signal_total,
             "entryCited": entry_cited,
             "entryTotal": entry_total,
         }
-        if signals.get("total")
+        if signal_total
         else None
     )
     return {
@@ -1159,7 +1203,8 @@ def read_wiki_root(path):
         "url": root.get("url", ""),
         "overviewPageId": root.get("overviewPageId") or "",
         "glossaryPageId": root.get("glossaryPageId") or "",
-        "nodes": root.get("nodes") or root.get("tree") or [],
+        "nodes": nodes,
+        "totalNodes": max(total_nodes, len(nodes)),
     }
 
 
@@ -1442,12 +1487,17 @@ def _find_tree_page_file(base, page_id="", node_key=""):
     return None
 
 
-def _build_tree_entries(base, root_nodes):
-    """Build ordered [{node, path, parts: [{node, path}]}] from get_wiki_tree / wiki-root nodes."""
+def _build_tree_entries(base, root_nodes, skip_ids=()):
+    """Build ordered [{node, path, parts: [{node, path}]}] from get_wiki_tree / wiki-root nodes.
+
+    skip_ids are the overview and glossary pages, which have their own place in the viewer. A saved page the
+    capped tree left out joins the area of its feature.
+    """
     biz_nodes = [
         n for n in root_nodes
         if (not n.get("track") or n.get("track") == "BUSINESS")
-        and n.get("nodeKey") not in ("overview", "glossary")
+        and str(n.get("nodeKey") or "").split(":")[-1] not in ("overview", "glossary")
+        and (not n.get("pageId") or n["pageId"] not in skip_ids)
     ]
     if not biz_nodes:
         return []
@@ -1486,6 +1536,19 @@ def _build_tree_entries(base, root_nodes):
             ppath = _find_tree_page_file(base, pnode.get("pageId") or "", pnode.get("nodeKey") or "")
             part_entries.append({"node": pnode, "path": ppath})
         entries.append({"node": anode, "path": apath, "parts": part_entries})
+
+    known = {n.get("pageId") for n in root_nodes} | {n.get("nodeKey") for n in root_nodes} | set(skip_ids)
+    for path in sorted((base / "pages").glob("*.json")):
+        page = load_wiki_raw(path)
+        page_id, feature = page.get("pageId") or page.get("page_id"), page.get("featureId")
+        if not feature or page_id in known or page.get("pageKey") in known:
+            continue
+        for entry in entries:
+            if (entry["node"] or {}).get("featureId") == feature:
+                entry["parts"].append({"node": None, "path": path})
+                break
+        else:
+            warn(f"wiki page {path.name} belongs to no business area in wiki-root.json")
     return entries
 
 
@@ -1496,7 +1559,7 @@ def read_business_overview(folder, text01="", text09=""):
     root = read_wiki_root(base / "wiki-root.json")
     source = json.loads((base / "source.json").read_text(encoding="utf-8")) if (base / "source.json").is_file() else {}
     if root:
-        source = {**source, **{k: v for k, v in root.items() if v and k != "nodes"}}
+        source = {**source, **{k: v for k, v in root.items() if v and k not in ("nodes", "totalNodes")}}
 
     overview_path = base / "overview.json"
     if not overview_path.is_file() and root.get("overviewPageId"):
@@ -1519,7 +1582,10 @@ def read_business_overview(folder, text01="", text09=""):
             elif not m:
                 tree_entries.append({"node": None, "path": path, "parts": []})
     elif root.get("nodes"):
-        tree_entries = _build_tree_entries(base, root["nodes"])
+        tree_entries = _build_tree_entries(base, root["nodes"], (root.get("overviewPageId"), root.get("glossaryPageId")))
+        shown = sum(1 + len(entry["parts"]) for entry in tree_entries)
+        listed = root["totalNodes"] - sum(1 for n in root["nodes"] if n.get("pageId") in (root.get("overviewPageId"), root.get("glossaryPageId")))
+        source["missingPages"] = max(0, listed - shown)
 
     # Pass 1: Build complete internal route map for cross-page link rewriting (`[[token]]` & `wiki:...`).
     link_map = {"overview": "#business", "glossary": "#business/glossary"}
@@ -1616,6 +1682,7 @@ def read_business_overview(folder, text01="", text09=""):
             "coverage": source.get("coverage"),
             "commit": source.get("commit") or overview.get("commit", ""),
             "generatedAt": overview.get("generatedAt", ""),
+            "missingPages": source.get("missingPages", 0),
             "partial": any(p.get("partial") for p in [overview, *areas, *(q for a in areas for q in a.get("parts", []))]),
         },
         "overview": overview,
@@ -1777,67 +1844,37 @@ def read_recommendations(text09, text10, text11, text08, text01, findings, fix_f
 
 
 def burndown_from_barriers(findings, risks, barriers, waves):
-    """Share of weighted findings still open after each wave, from the barriers report 09 puts in that wave."""
+    """Share of severity-weighted findings still open after each wave.
+
+    A wave closes the findings its barriers name in report 06, plus any its own row names in report 09.
+    Every point comes from those links. With none there is no curve: never invent percentages.
+    """
     sev_w = {"critical": 4, "high": 3, "medium": 2, "low": 1}
     points = {f["id"]: sev_w.get(f["severity"], 1) for f in findings}
     total = sum(points.values())
-    items = {b["id"]: set(b.get("items", [])) for b in barriers}
-    bundled = {r["id"]: r.get("leads", []) for r in risks if r["id"] not in points}
-    if not total or not waves or not all(w.get("barriers") for w in waves):
+    if not total or not waves:
         return None
+    items = {b["id"]: b.get("items", []) for b in barriers}
+    bundled = {r["id"]: r.get("leads", []) for r in risks if r["id"] not in points}
+    merged = {}  # an ID the unified list folded into another finding
+    for f in findings:
+        for linked in f.get("linkedIds") or []:
+            if linked not in points:
+                merged.setdefault(linked, []).append(f["id"])
+
+    def resolve(item):
+        if item in points:
+            return [item]
+        return bundled.get(item) or merged.get(item) or []
+
     closed, out = set(), [{"label": "Today", "val": 100, "note": f"{len(points)} findings and leads open"}]
-    for i, w in enumerate(waves, 1):
-        for bid in w["barriers"]:
-            for item in items.get(bid, ()):
-                closed.update(bundled.get(item, [item]))
+    for w in waves:
+        named = list(w.get("closes", [])) + [item for bid in w.get("barriers", []) for item in items.get(bid, [])]
+        closed.update(k for item in named for k in resolve(item) if k in points)
         left = sum(v for k, v in points.items() if k not in closed)
-        open_count = sum(1 for k in points if k not in closed)
-        name = re.match(r"(Wave \d+)", w["name"])
-        out.append({"label": name.group(1) if name else f"Wave {i}", "val": round(left / total * 100),
-                    "note": f"{open_count} still open. {w.get('gate', '')}"})
-    return out
-
-
-def compute_risk_burndown(findings, recommendations, waves):
-    """Calculate cumulative risk exposure burn-down across execution waves."""
-    sev_w = {"critical": 4, "high": 3, "medium": 2, "low": 1}
-    total_pts = sum(sev_w.get(f["severity"], 1) for f in findings) or 1
-    by_id = {f["id"]: sev_w.get(f["severity"], 1) for f in findings}
-
-    closed_p0 = {cid for r in recommendations if r["priority"] == "P0" for cid in r.get("closes", [])}
-    closed_p1 = {cid for r in recommendations if r["priority"] == "P1" for cid in r.get("closes", [])}
-
-    p0_pts = sum(by_id.get(cid, 0) for cid in closed_p0)
-    p1_pts = sum(by_id.get(cid, 0) for cid in (closed_p1 - closed_p0))
-
-    # If P0 closed very few explicitly (e.g. legacy), reflect urgent critical/high closure smoothly
-    if p0_pts == 0 and findings:
-        p0_pts = sum(sev_w[f["severity"]] for f in findings if f["status"] == "Confirmed" and f["severity"] in ("critical", "high"))
-
-    rem_w0 = max(15, round(100 - (p0_pts / total_pts) * 100)) if total_pts else 45
-    rem_w1 = max(8, round(100 - ((p0_pts + p1_pts) / total_pts) * 100)) if p1_pts else max(12, rem_w0 - 16)
-    rem_w1 = min(rem_w0, rem_w1)
-
-    pts = [{"label": "Baseline", "val": 100, "note": "100% open estate risk"}]
-    if waves:
-        n = len(waves)
-        for i, w in enumerate(waves):
-            if i == 0:
-                val = rem_w0
-            elif i == 1:
-                val = rem_w1
-            elif i == n - 1:
-                val = 3
-            else:
-                val = max(6, round(rem_w1 * ((n - 1 - i) / max(1, n - 1))))
-            pts.append({"label": f"Wave {i}", "val": val, "note": w.get("gate") or w.get("name", "")})
-    else:
-        pts.extend([
-            {"label": "P0 Patching", "val": rem_w0, "note": "Urgent exposure closed"},
-            {"label": "P1 Quick Wins", "val": rem_w1, "note": "Safety net & ops stabilized"},
-            {"label": "Modernization", "val": 5, "note": "Target platform achieved"},
-        ])
-    return pts
+        out.append({"label": w["label"], "val": round(left / total * 100),
+                    "note": f"{len(points) - len(closed)} still open. {w.get('gate', '')}"})
+    return out if closed else None
 
 
 def read_estate_metrics_and_topology(reports, snapshot, apps, biz, findings, scan, options):
@@ -2152,7 +2189,17 @@ def build(folder):
     apps = read_applications(snapshot, text(2))
     biz = read_business_overview(folder, text(1), text(9))
     recommendations = read_recommendations(text(9), text(10), text(11), text(8), text(1), findings, fix_first, barriers, waves)
+    for option in options:
+        if option["recommended"]:
+            option["why"] = rec_note
     risk_burndown = burndown_from_barriers(findings, risks, barriers, waves) or []
+    if not waves:
+        warn("report 09: no execution waves found — section 6 needs the wave table from the report 09 guide")
+    elif not risk_burndown:
+        warn("no risk burn-down: name each wave's barriers in report 09 and each barrier's R-/L-/I-/BL- IDs in "
+             "report 06's Evidence column")
+    if (biz or {}).get("mode") != "wiki":
+        warn("no Business wiki export in evidence/wiki-business — the Business Wiki shows only report 01's summaries")
     estate = read_estate_metrics_and_topology(reports, snapshot, apps, biz, findings, issues["scan"], options)
     overview_insights = read_overview_insights(reports, biz, apps, barriers, waves)
 

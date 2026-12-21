@@ -434,30 +434,6 @@ const DOMAIN_COLORS = {
 const LIFECYCLE_COLORS = {"Live Production":"var(--crit)","Blocks Upgrade":"var(--accent)","Delivery Friction":"var(--high)"};
 const AXES = [["effort","Scope Feasibility"],["risk","Business Safety (×2)"],["time","Time to Stability"],["reversibility","Reversibility"],["cost","5-Year Cost"]];
 // Qualitative scoring rationale from Report 09, section 3.
-const OPTION_SCORE_REASONS = {
-  A: {
-    effort: "This is the largest programme. It addresses all 16 barriers across five waves.",
-    risk: "Each part can be checked against the running system before it is moved.",
-    time: "Urgent issues are addressed first. The wider platform move continues after that.",
-    reversibility: "If a migrated part causes a problem, traffic can be routed back to the old system for that part.",
-    cost: "After the move, there is one supported platform to operate and maintain. The assessment had no cost figures."
-  },
-  B: {
-    effort: "The scope is smaller and better understood. It focuses on urgent checks, tests, builds and package alignment.",
-    risk: "The existing platform stays in place, so fewer parts of the product need to change.",
-    time: "The work focuses on stabilising the current product and ends there.",
-    reversibility: "The smaller changes are easier to roll back individually.",
-    cost: "The old platform still needs support and licence renewals, and a future migration would add cost. The assessment had no cost figures."
-  },
-  C: {
-    effort: "The scope is smaller than A, but moving the core still covers 13 barriers.",
-    risk: "The hardest legacy screens stay in place, reducing disruption to those workflows.",
-    time: "Urgent issues come first, then the core still needs to move to the new platform.",
-    reversibility: "Migrated parts can be routed back individually while the old system is still running.",
-    cost: "Two platforms and release paths would need ongoing maintenance. The assessment had no cost figures."
-  }
-};
-
 function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;")}
 function sev(s){const k=String(s||"").toLowerCase();return SEV.includes(k)?k:"low"}
 function sevPill(s){const k=sev(s);return `<span class="pill ${SEV_CLASS[k]}">${SEV_LABEL[k]}</span>`}
@@ -1478,7 +1454,7 @@ function renderBusiness(sub){
 
       ${handoffs.length?`<section class="card wiki-topic" id="wiki-business-handoffs">
         <h2>Business Handoff Map</h2>
-        <div class="note">Select a domain or an arrow to see how work moves between Filebound domains.</div>
+        <div class="note">Select a domain or an arrow to see how work moves between business domains.</div>
         ${wikiHandoffMap(handoffs)}
       </section>`:""}
 
@@ -1791,7 +1767,21 @@ function radarSvg(opts){
   </div>`;
 }
 
-function waveLabel(wave){return wave.name.split(/\s+[—–]\s+/)[0]}
+const WAVE_NAME=/^((?:Wave|Phase|Stage)\s+\d+)\b\s*[—–:.-]*\s*/i;
+function waveLabel(wave){return wave.label||(String(wave.name||"").match(WAVE_NAME)||[])[1]||`Wave ${Math.max(0,(DATA.waves||[]).indexOf(wave))}`}
+function waveTitle(wave){return String(wave.name||"").replace(WAVE_NAME,"")}
+// SVG text does not wrap: split it into at most maxLines lines, ending with … when some is left out.
+function wrapWords(text,width,maxLines){
+  const lines=[""];
+  for(const word of String(text||"").split(/\s+/)){
+    const line=lines[lines.length-1];
+    if(!line||(line+" "+word).length<=width)lines[lines.length-1]=line?line+" "+word:word;
+    else lines.push(word);
+  }
+  const kept=lines.slice(0,maxLines).map(line=>line.length>width?line.slice(0,width-1)+"…":line);
+  if(lines.length>maxLines)kept[maxLines-1]=kept[maxLines-1].slice(0,width-1).replace(/[\s,;:—–-]+$/,"")+"…";
+  return kept;
+}
 
 function waveButtons(waves){
   if(!waves.length)return "";
@@ -1806,20 +1796,39 @@ function waveControl(index){
 
 function wavesGanttSvg(waves){
   if(!waves||!waves.length)return "";
-  const W=660,L=195,R=24,T=26,RH=50,H=T+waves.length*RH+18,stepW=(W-L-R)/waves.length;
+  const W=720,L=236,R=24,T=26,RH=66,H=T+waves.length*RH+10,stepW=(W-L-R)/waves.length;
   const cols=["var(--crit)","var(--high)","var(--accent)","var(--chart-2)"];
-  return `<div class="tbl-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:500px;height:auto">
-    ${waves.map((w,i)=>`<line x1="${L+i*stepW}" y1="${T}" x2="${L+i*stepW}" y2="${H-10}" stroke="var(--line)" stroke-dasharray="3 3"/><text x="${L+(i+.5)*stepW}" y="${T-8}" text-anchor="middle" fill="var(--ink3)" font-size="12">${esc(waveLabel(w))}</text>`).join("")}
-    ${waves.map((w,i)=>{const y=T+i*RH+8,x1=L+i*stepW+4,bw=Math.max(40,stepW-8),col=cols[i%cols.length];
+  return `<div class="tbl-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:520px;height:auto">
+    ${waves.map((w,i)=>`<line x1="${L+i*stepW}" y1="${T}" x2="${L+i*stepW}" y2="${H-6}" stroke="var(--line)" stroke-dasharray="3 3"/><text x="${L+(i+.5)*stepW}" y="${T-8}" text-anchor="middle" fill="var(--ink3)" font-size="12">${esc(waveLabel(w))}</text>`).join("")}
+    ${waves.map((w,i)=>{const y=T+i*RH+8,x1=L+i*stepW+4,bw=Math.max(40,stepW-12),col=cols[i%cols.length],title=wrapWords(waveTitle(w),34,2);
       return `<g ${waveControl(i)} aria-label="${esc(w.name)}" data-tip="${esc(w.name)} — ${esc(w.gate||"")}">
-        <rect class="wave-hit" x="1" y="${y-4}" width="${W-2}" height="40" rx="6" fill="transparent"/>
-        <text x="4" y="${y+8}" fill="var(--ink)" font-size="12" font-weight="600">${esc(waveLabel(w))}</text>
-        <text x="4" y="${y+23}" fill="var(--ink)" font-size="11.5">${esc(w.name.split(/\s+[—–]\s+/).slice(1).join(" — "))}</text>
-        <text x="4" y="${y+36}" fill="var(--ink3)" font-size="11">Effort: Tier ${esc(w.tier)}</text>
-        <rect x="${x1}" y="${y+2}" width="${bw}" height="24" rx="7" fill="${col}" fill-opacity=".2" stroke="${col}" stroke-width="1.8"/>
-        <text x="${x1+8}" y="${y+18}" fill="var(--ink)" font-size="12" font-weight="600">Gate</text>
-        <path d="M${x1+bw} ${y+6} L${x1+bw+7} ${y+14} L${x1+bw} ${y+22} L${x1+bw-7} ${y+14} Z" fill="${col}" stroke="var(--panel)" stroke-width="1.5"/>
+        <rect class="wave-hit" x="1" y="${y-5}" width="${W-2}" height="${RH-6}" rx="6" fill="transparent"/>
+        <text x="6" y="${y+9}" fill="var(--ink)" font-size="12" font-weight="700">${esc(waveLabel(w))}<tspan fill="var(--ink3)" font-weight="400" font-size="11">${w.tier?` · Effort: Tier ${esc(w.tier)}`:""}</tspan></text>
+        ${title.map((line,n)=>`<text x="6" y="${y+25+n*15}" fill="var(--ink)" font-size="11.5">${esc(line)}</text>`).join("")}
+        <rect x="${x1}" y="${y+10}" width="${bw}" height="26" rx="7" fill="${col}" fill-opacity=".2" stroke="${col}" stroke-width="1.8"/>
+        <text x="${x1+8}" y="${y+27}" fill="var(--ink)" font-size="12" font-weight="600">Gate</text>
+        <path d="M${x1+bw} ${y+15} L${x1+bw+7} ${y+23} L${x1+bw} ${y+31} L${x1+bw-7} ${y+23} Z" fill="${col}" stroke="var(--panel)" stroke-width="1.5"/>
       </g>`}).join("")}
+  </svg></div>`;
+}
+
+// Every point comes from build_viewer_data.py. Without data the card says so: never draw sample numbers here.
+function burndownSvg(points,waves){
+  const pts=(points||[]).filter(p=>Number.isFinite(p.val)&&p.val>=0&&p.val<=100);
+  if(pts.length<2)return "";
+  const W=560,H=280,L=48,R=30,T=34,B=36,pw=W-L-R,ph=H-T-B;
+  const x=i=>L+(i/(pts.length-1))*pw,y=v=>T+(1-v/100)*ph;
+  const line=pts.map((p,i)=>`${x(i)},${y(p.val)}`).join(" "),area=`${x(0)},${y(0)} ${line} ${x(pts.length-1)},${y(0)}`;
+  return `<div class="tbl-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:340px;height:auto">
+    <defs><linearGradient id="burnFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--ok)" stop-opacity=".4"/><stop offset="100%" stop-color="var(--ok)" stop-opacity=".04"/></linearGradient></defs>
+    ${[0,25,50,75,100].map(v=>`<line x1="${L}" y1="${y(v)}" x2="${W-R}" y2="${y(v)}" stroke="var(--line)" stroke-dasharray="${v?"3 3":""}"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end" fill="var(--ink3)" font-size="12">${v}%</text>`).join("")}
+    <polygon points="${area}" fill="url(#burnFill)"/><polyline points="${line}" fill="none" stroke="var(--ok)" stroke-width="2.6" stroke-linejoin="round"/>
+    ${pts.map((p,i)=>{const index=waves.findIndex(w=>waveLabel(w)===p.label);
+      return `<g ${index<0?"":waveControl(index)} aria-label="${esc(p.label)}, ${p.val}% remaining" data-tip="${esc(p.label)}: ${p.val}% remaining — ${esc(p.note||"")}">
+        <circle class="wave-hit" cx="${x(i)}" cy="${y(p.val)}" r="13" fill="transparent"/>
+        <circle cx="${x(i)}" cy="${y(p.val)}" r="5" fill="var(--ok)" stroke="var(--panel)" stroke-width="2"/>
+        <text x="${x(i)}" y="${y(p.val)-13}" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700" class="tabnum">${p.val}%</text>
+        <text x="${x(i)}" y="${H-12}" text-anchor="middle" fill="var(--ink3)" font-size="12">${esc(p.label)}</text></g>`}).join("")}
   </svg></div>`;
 }
 
@@ -1859,7 +1868,7 @@ function selectWave(index,trigger){
 
 function renderOptionScore(option,key,label){
   const score=option.scores?.[key];
-  const reason=OPTION_SCORE_REASONS[option.id]?.[key];
+  const reason=option.scoreReasons?.[key];
   const cells=`<span>${label}</span><span class="pips" aria-hidden="true">${[1,2,3,4,5].map(n=>`<i class="${n<=score?"f":""}"></i>`).join("")}</span><b class="tabnum">${esc(score??"—")}</b>`;
   if(!reason||score==null)return `<div class="axis-row">${cells}</div>`;
   return `<details class="score-details" name="option-${esc(option.id)}-scores">
@@ -1946,7 +1955,7 @@ function renderRecommendations(){
               <div style="text-align:right"><b style="font-size:24px;color:var(--accent)" class="tabnum">${esc(o.composite??"—")}</b><div class="note">/ 5.0</div></div>
             </div>
             <div class="note">${esc(o.summary||"")}</div>
-            ${o.id==="A"&&o.recommended?`<details class="option-why"><summary>Why Option A?</summary><div class="note option-explanation">Option B scores higher overall because it covers a smaller, easier to reverse set of changes. Option A is the only assessed option that moves the whole product to .NET 10. The draft recommendation starts with stabilisation before the wider move.<br><a href="#report-09">Read the recommendation in Report 09 →</a></div></details>`:""}
+            ${o.recommended&&o.why?`<details class="option-why"><summary>Why this option?</summary><div class="note option-explanation">${esc(o.why)}<br><a href="#report-09">Read the recommendation in Report 09 →</a></div></details>`:""}
           </div>
           <div class="option-scores">${AXES.map(([key,label])=>renderOptionScore(o,key,label)).join("")}</div>
           <div style="padding-top:10px;border-top:1px solid var(--line);display:grid;gap:4px;font-size:12px">
@@ -1961,9 +1970,10 @@ function renderRecommendations(){
        <tbody>${opts.map(o=>`<tr style="${o.recommended?"background:color-mix(in srgb,var(--accent) 6%,transparent)":""}"><td><b>${esc(o.name)}</b></td><td><span class="tier-pill">Tier ${esc(o.tier||"L")}</span></td><td class="tabnum"><b>${esc(o.composite??"—")}</b></td><td class="note">${esc(o.summary||"")}</td></tr>`).join("")}</tbody>
     </table></div></div>`:""}
 
-    <section class="grid" style="grid-template-columns:minmax(0,1fr)">
-
-      <div class="card"><h3>3. Phased Execution Waves &amp; Decision Gates</h3>${waveButtons(waves)}${wavesGanttSvg(waves)||'<div class="empty">No documented execution waves were extracted from Report 09. <a href="#report-09">Review Report 09 →</a></div>'}</div>
+    <div class="sec-head"><h2>3. Execution Plan &amp; Risk Reduction</h2></div>
+    <section class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))">
+      <div class="card"><h3>Phased Execution Waves &amp; Decision Gates</h3>${waveButtons(waves)}${wavesGanttSvg(waves)||'<div class="empty">No documented execution waves were extracted from Report 09. <a href="#report-09">Review Report 09 →</a></div>'}</div>
+      <div class="card"><h3>Cumulative Risk Burn-Down</h3><div class="note" style="margin-bottom:10px">Projected share of the listed findings and leads still open after each wave, weighted by severity. This is a projection, not a measurement. Select a point to see the wave.</div>${burndownSvg(burn,waves)||'<div class="empty">No projection: the waves in Report 09 are not linked to findings yet. <a href="#report-09">Review Report 09 →</a></div>'}</div>
     </section>
   `;
 }

@@ -61,6 +61,7 @@ client reports into a tracked folder or commit them.**
 ```
 technical/01…11-*.md      the deep dives
 user/NN-*_<Client>.docx   the client versions (sources in user/src/)
+evidence/wiki-business/   the full Business wiki export
 evidence/NN-tool-log.md   every Origin call behind each report
 REVIEW.md                 consistency checks and the sign-off list
 viewer/<Client>-assessment.html
@@ -85,6 +86,11 @@ viewer/<Client>-assessment.html
    drawn". The Word build prints a warning for any diagram it could not render.
 8. **The Word files read well.** Look at the cover, the executive summary and one diagram page of
    each.
+9. **The set is complete.** `python -I <skill-dir>/scripts/check_assessment.py <folder>` prints `complete`.
+   Recommendations shows both the execution waves and the risk burn-down, and every Business Wiki page has
+   its explanation, not only a diagram.
+
+After changing the skill, run `python -I scripts/test_check_assessment.py`; it needs no Origin access.
 
 Write what you find in the findings log (`docs/findings-log/`) if it is a gap in Origin or the
 skill, or tell the skill's owner.
